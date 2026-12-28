@@ -154,7 +154,6 @@ wandb/
 slurm*.out
 
 # Data and models
-*.pt
 *.h5
 *.h5ad
 *.tar

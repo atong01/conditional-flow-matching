@@ -2,11 +2,12 @@
 model = "gpt-6-luna"
 model_reasoning_effort = "low"
 
+
 # medium: Planning, implementation, and complex debugging
-# model = "gpt-6.1-sol"
+# model = "gpt-6.2-sol"
 # model_reasoning_effort = "medium"
 
-
+service_tier = "fast"#
 #approvals_reviewer = "user"
 approvals_reviewer = "auto_review"
 

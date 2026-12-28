@@ -14,6 +14,12 @@ a new chat when native `jupyter` tools are absent.
 ## Check
 
 - If `jupyter` MCP tools are exposed, stop.
+- Treat paths accepted by Jupyter MCP as relative to the Jupyter server root.
+  Inspect that root with `list_files`; include the repository directory prefix
+  when the server root is its parent.
+- After connecting a notebook for validation work, inspect `sys.executable`,
+  `Path.cwd()`, and the imported project package path from the notebook kernel.
+  Confirm they match the intended checkout and environment before proceeding.
 - Otherwise check JupyterLab with host access:
 
   ```bash
@@ -51,9 +57,17 @@ After startup, recheck `/api/status` with host access. If it is not `200`:
 - When MCP tools are absent, run `codex mcp get jupyter`.
 - If it fails, report that Jupyter MCP is unconfigured and stop.
 - Do not modify MCP configuration without an explicit request.
-- When tools remain absent after the server and configuration checks, run a direct stdio MCP smoke test with the configured command: `initialize`, `notifications/initialized`, then `connect_to_jupyter` at `http://127.0.0.1:8888`.
+- When tools remain absent after the server and configuration checks, run a direct stdio MCP smoke test with the configured command: `initialize`, `notifications/initialized`, then `connect_to_jupyter` at the configured Jupyter URL. Supply the existing token when that backend requires one; do not assume port 8888.
 - Success requires request `2` to contain `Successfully connected to Jupyter server:` and `"isError":false`.
 - Confirm the connection, not merely the HTTP server: optionally start a fresh Codex session and verify that native `jupyter` MCP tools are exposed. This is verification only, not a prerequisite for direct stdio MCP work in the current chat.
-- A successful probe proves the server and MCP work even if this chat lacks native tools. For a requested Jupyter operation, use the configured stdio MCP command directly: initialize, send `notifications/initialized`, call `connect_to_jupyter`, then the requested tool. It does not attach native tools to the chat.
+- A successful probe proves the server and MCP work even if this chat lacks native tools. For a requested Jupyter operation, use the configured stdio MCP command directly: initialize, send `notifications/initialized`, call `connect_to_jupyter` at the configured URL with its existing token when required, then call the requested tool. It does not attach native tools to the chat.
+- If `connect_to_jupyter` reports that `jupyter.connect` is disabled, stop
+  retrying that process. Enable only that capability after explicit user
+  authorization, then start a fresh MCP process. If the active chat process
+  cannot reload its environment, use the configured stdio MCP command with
+  `JUPYTER_MCP_CAPABILITIES=jupyter.connect` for the requested operation.
+- For a token-protected backend, use its existing protected credential
+  provider. Never print the token or place it in notebook source or shell
+  history.
 - Do not create notebooks or execute kernel code for connection-only requests.
 - Report success or the specific failure.

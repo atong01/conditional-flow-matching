@@ -2,12 +2,15 @@ torch>=1.11.0
 torchvision>=0.11.0
 
 lightning-bolts
+# Lightning Fabric 1.9.5 imports pkg_resources; setuptools 80.9 emits a warning for it.
+setuptools<80.9
 matplotlib
 numpy
 scipy
 scikit-learn
 scprep
 scanpy
+seaborn
 torchdyn>=1.0.6   # 1.0.4 is broken on pypi
 pot
 torchdiffeq

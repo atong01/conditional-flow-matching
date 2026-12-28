@@ -1,3 +1,21 @@
+# single perceptron - Maps a vector to a scalar
+    # computes: # $y = \mathbb{1}(w^Tx+b>0)$
+    # modern artificial neuron generalizes this to: # $y = \sigma(w^Tx+b)$
+    # where $\sigma$ can be ReLU, GELU, SiLU
+# Single layer of perceptrons - number of neurons according to layer width:
+#     Maps a vector to another vector: $h=\sigma(Wx+b)$
+#     Each neuron has its own weights and bias: $h_i=\sigma(w_i^Tx+b_i)$
+#     Each neuron receives the same input vector x of all inputs
+# Multilayer perceptron (MLP)- Stack layers sequentially (Fully Connected Network):
+    # Each neuron receives the entire output vector of the preceding layer
+    # The final layer may optionally have an activation function $\sigma_{\text{out}}$ depending on the task
+    # $h_1 = \sigma(W_1x+b_1)$
+    # ..
+    # $h_i = \sigma(W_ih_{i-1}+b_i)$
+    # ..
+    # $y=\sigma_{\text{out}}(W_nh_{n-1}+b_n)$
+
+
 import torch
 
 
