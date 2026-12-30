@@ -10,7 +10,7 @@ from torchdyn.datasets import generate_moons
 
 def eight_normal_sample(n, dim, scale=1, var=1):
     m = torch.distributions.multivariate_normal.MultivariateNormal(
-        torch.zeros(dim), math.sqrt(var) * torch.eye(dim)
+        torch.zeros(dim), scale_tril=math.sqrt(var) * torch.eye(dim)
     )
     centers = [
         (1, 0),
