@@ -13,5 +13,6 @@ def test_eight_normal_sample_variance():
         torch.manual_seed(42)
         quarter = eight_normal_sample(32, 2, scale=0, var=0.25)
 
+    assert torch.all(unit.var(dim=0) > 0)
     # Quartering variance must halve the standard deviation.
     torch.testing.assert_close(quarter, 0.5 * unit)
