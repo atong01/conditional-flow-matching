@@ -37,6 +37,7 @@ def pad_t_like_x(t, x):
         return t
     return t.reshape(-1, *([1] * (x.dim() - 1)))
 
+# -----------------------------------------------------------------------------------------------------------------------
 
 class ConditionalFlowMatcher:
     """Base class for conditional flow matching methods. This class implements the independent
@@ -57,6 +58,14 @@ class ConditionalFlowMatcher:
                 ----------
                 sigma : Union[float, int]
         """
+        # sigma: constant standard deviation of additional Gaussian noise around
+        # the linear interpolation path between x0 and x1.
+        # Its purpose is to train the neural network not only on points (samples) lying
+        # exactly on the interpolation path, but also on points in its surrounding
+        # neighborhood, potentially improving robustness and generalization.
+        # Unlike sigma_min, it is constant over time and affects both the source
+        # and target distributions.
+        # If sigma=0, no additional noise is added.
         self.sigma = sigma
 
     def compute_mu_t(self, x0, x1, t):
@@ -123,14 +132,15 @@ class ConditionalFlowMatcher:
         ----------
         [1] Improving and Generalizing Flow-Based Generative Models with minibatch optimal transport, Preprint, Tong et al.
         """
-        mu_t = self.compute_mu_t(x0, x1, t)
-        sigma_t = self.compute_sigma_t(t)
+        mu_t = self.compute_mu_t(x0, x1, t)# Computes the interpolation mean: mu_t=(1-t)*x_0+t*x_1
+        sigma_t = self.compute_sigma_t(t) #Defines the path's standard deviation : sigma_t = sigma
         sigma_t = pad_t_like_x(sigma_t, x0)
-        return mu_t + sigma_t * epsilon
+        
+        return mu_t + sigma_t * epsilon # x_t = mu_t + sigma_t * epsilon = (1-t)*x_0+t*x_1 + sigma_t * epsilon 
 
     def compute_conditional_flow(self, x0, x1, t, xt):
         """
-        Compute the conditional vector field ut(x1|x0) = x1 - x0, see Eq.(15) [1].
+        Compute the conditional (target velocity) vector field ut(x1|x0) = x1 - x0, see Eq.(15) [1].
 
         Parameters
         ----------
@@ -151,7 +161,7 @@ class ConditionalFlowMatcher:
         [1] Improving and Generalizing Flow-Based Generative Models with minibatch optimal transport, Preprint, Tong et al.
         """
         del t, xt
-        return x1 - x0
+        return x1 - x0 #u_t=x_1-x_0	Computes the target velocity
 
     def sample_noise_like(self, x):
         return torch.randn_like(x)
@@ -187,12 +197,13 @@ class ConditionalFlowMatcher:
         [1] Improving and Generalizing Flow-Based Generative Models with minibatch optimal transport, Preprint, Tong et al.
         """
         if t is None:
-            t = torch.rand(x0.shape[0]).type_as(x0)
+            t = torch.rand(x0.shape[0]).type_as(x0)# sample time from uniform [0,1], diffrent time for each sample in the minibatch
         assert len(t) == x0.shape[0], "t has to have batch size dimension"
 
+        # x_t=(1-t)x_0+t*x_1+sigma*epsilon; epsilon~N(0,1), sigma*epsilon~N(0,sigma^2) is the noise added to x_t (the linear interpolation path between x0 and x1)
         eps = self.sample_noise_like(x0)
         xt = self.sample_xt(x0, x1, t, eps)
-        ut = self.compute_conditional_flow(x0, x1, t, xt)
+        ut = self.compute_conditional_flow(x0, x1, t, xt)# #u_t=x_1-x_0	Computes the target velocity (same shape as x_t)
         if return_noise:
             return t, xt, ut, eps
         else:
@@ -216,6 +227,7 @@ class ConditionalFlowMatcher:
         sigma_t = self.compute_sigma_t(t)
         return 2 * sigma_t / (self.sigma**2 + 1e-8)
 
+# -----------------------------------------------------------------------------------------------------------------------
 
 class ExactOptimalTransportConditionalFlowMatcher(ConditionalFlowMatcher):
     """Child class for optimal transport conditional flow matching method.
@@ -235,6 +247,11 @@ class ExactOptimalTransportConditionalFlowMatcher(ConditionalFlowMatcher):
                 sigma : Union[float, int]
                 ot_sampler: exact OT method to draw couplings (x0, x1) (see Eq.(17) [1]).
         """
+
+
+
+        # ExactOptimalTransportConditionalFlowMatcher overrides the __init__ method of parent (ConditionalFlowMatcher) 
+        # to add an optimal transport (OT) sampling method to be used on the minibatch (called in sample_location_and_conditional_flow method).
         super().__init__(sigma)
         self.ot_sampler = OTPlanSampler(method="exact")
 
@@ -268,6 +285,11 @@ class ExactOptimalTransportConditionalFlowMatcher(ConditionalFlowMatcher):
         ----------
         [1] Improving and Generalizing Flow-Based Generative Models with minibatch optimal transport, Preprint, Tong et al.
         """
+        # ExactOptimalTransportConditionalFlowMatcher overrides the sample_location_and_conditional_flow method of parent (ConditionalFlowMatcher) 
+        # to incorporate optimal transport (OT) sampling on the minibatch and than calls sample_location_and_conditional_flow method of parent (ConditionalFlowMatcher). 
+        # so the minibatch is aligned with the optimal transport plan between x0 and x1 before computing xt and ut.
+        # this would rsult with model learning the conditional flow matching with respect to the optimal transport plan between x0 and x1 and not just the linear interpolation between x0 and x1.
+
         x0, x1 = self.ot_sampler.sample_plan(x0, x1)
         return super().sample_location_and_conditional_flow(x0, x1, t, return_noise)
 
@@ -315,6 +337,7 @@ class ExactOptimalTransportConditionalFlowMatcher(ConditionalFlowMatcher):
             t, xt, ut = super().sample_location_and_conditional_flow(x0, x1, t, return_noise)
             return t, xt, ut, y0, y1
 
+# -----------------------------------------------------------------------------------------------------------------------
 
 class TargetConditionalFlowMatcher(ConditionalFlowMatcher):
     """Lipman et al.
@@ -393,7 +416,7 @@ class TargetConditionalFlowMatcher(ConditionalFlowMatcher):
         t = pad_t_like_x(t, x1)
         return (x1 - (1 - self.sigma) * xt) / (1 - (1 - self.sigma) * t)
 
-
+# -----------------------------------------------------------------------------------------------------------------------
 class SchrodingerBridgeConditionalFlowMatcher(ConditionalFlowMatcher):
     """Child class for Schrödinger bridge conditional flow matching method.
 
@@ -555,6 +578,7 @@ class SchrodingerBridgeConditionalFlowMatcher(ConditionalFlowMatcher):
             t, xt, ut = super().sample_location_and_conditional_flow(x0, x1, t, return_noise)
             return t, xt, ut, y0, y1
 
+# -----------------------------------------------------------------------------------------------------------------------
 
 class VariancePreservingConditionalFlowMatcher(ConditionalFlowMatcher):
     """Albergo et al.

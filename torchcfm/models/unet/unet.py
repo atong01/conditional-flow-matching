@@ -7,6 +7,7 @@ import numpy as np
 import torch as th
 import torch.nn as nn
 import torch.nn.functional as F
+from websocket import Optional
 
 from .fp16_util import convert_module_to_f16, convert_module_to_f32
 from .nn import (
@@ -603,6 +604,7 @@ class UNetModel(nn.Module):
         :param y: an [N] Tensor of labels, if class-conditional.
         :return: an [N x C x ...] Tensor of outputs.
         """
+        # Step 1: Receive inputs and Standardize the time tensor
         timesteps = t
         assert (y is not None) == (
             self.num_classes is not None
@@ -613,18 +615,30 @@ class UNetModel(nn.Module):
         if timesteps.dim() == 0:
             timesteps = timesteps.repeat(x.shape[0])
 
-        hs = []
+    #    step 2: Generate the time embedding:
+            # a. timestep_embedding: Sinusoidal time embedding positional encoding represents the position along the Flow Matching probability path 
+                # aims to provide a richer representation of time before neural processing 
+                # same as used in Transformers (there the positional encoding represents the position of a token in a sequence) 
+            # b. time_embed - Learnable transformation using a small MLP - Its purpose is to learn a useful latent representation of time that helps the entire U-Net predict the velocity field.
+                # optimized through the same Flow Matching loss:  L=\|v_theta(t,x_t)-u_t|^2
+        
         emb = self.time_embed(timestep_embedding(timesteps, self.model_channels))
-
+        # Step 3: Optional class conditioning - During training, you supply the actual MNIST digit label. During generation, you supply the digit you want to generate.
         if self.num_classes is not None:
             assert y.shape == (x.shape[0],)
             emb = emb + self.label_emb(y)
 
         h = x.type(self.dtype)
+        hs = []
+        # Step 4: Unet Encoder - The encoder progressively downsamples the input image, extracting hierarchical features at multiple scales.
+        #since the time embedding is added to each block, it causes the model to time condition the feature extraction based on the current time step in the diffusion process.
         for module in self.input_blocks:
             h = module(h, emb)
             hs.append(h)
+        # Step 5: Unet Middle block (bottleneck)
         h = self.middle_block(h, emb)
+        # Step 6: Unet decoder - The decoder progressively upsamples the feature maps, reconstructing the image while integrating information from the encoder through skip connections.
+        # since the time embedding is added to each block, it causes the model to time condition the feature extraction based on the current time step in the diffusion process.
         for module in self.output_blocks:
             h = th.cat([h, hs.pop()], dim=1)
             h = module(h, emb)

@@ -1,0 +1,47 @@
+# These rules only govern commands that need to run outside the workspace sandbox.
+# Unmatched commands continue to use approval_policy = "on-request".
+# Copy this file to <repo>/.codex/rules/ in another trusted repository.
+
+# Test, lint, formatting, and type-check commands.
+prefix_rule(pattern = ["pytest"], decision = "allow")
+prefix_rule(pattern = ["ruff"], decision = "allow")
+prefix_rule(pattern = ["basedpyright"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "ruff"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "basedpyright"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "ruff", "check"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "ruff", "format"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "pytest"], decision = "allow")
+
+# Run Python code in the repository environment or with the installed interpreter.
+prefix_rule(pattern = ["uv", "run", "python"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "python3"], decision = "allow")
+prefix_rule(pattern = ["python"], decision = "allow")
+prefix_rule(pattern = ["python3"], decision = "allow")
+prefix_rule(pattern = [".venv/bin/python"], decision = "allow")
+
+# Start Jupyter or execute notebooks through nbconvert.
+prefix_rule(pattern = ["jupyter", "lab"], decision = "allow")
+prefix_rule(pattern = ["jupyter", "notebook"], decision = "allow")
+prefix_rule(pattern = ["jupyter", "nbconvert"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "jupyter", "lab"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "jupyter", "notebook"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "jupyter", "nbconvert"], decision = "allow")
+prefix_rule(pattern = [".venv/bin/jupyter", "lab"], decision = "allow")
+prefix_rule(pattern = [".venv/bin/jupyter", "notebook"], decision = "allow")
+prefix_rule(pattern = [".venv/bin/jupyter", "nbconvert"], decision = "allow")
+prefix_rule(pattern = ["nohup", "uv", "run", "jupyter", "lab"], decision = "allow")
+
+# Read-only Jupyter kernel and server diagnostics.
+prefix_rule(pattern = ["jupyter", "kernelspec", "list"], decision = "allow")
+prefix_rule(pattern = ["uv", "run", "jupyter", "kernelspec", "list"], decision = "allow")
+prefix_rule(pattern = ["/Users/yishai/Desktop/build_pip_package/scbatch/.venv/bin/jupyter", "kernelspec", "list"], decision = "allow")
+prefix_rule(pattern = ["sed", "-n", "1,260p", "/tmp/jupyterlab-codex.log"], decision = "allow")
+prefix_rule(pattern = ["ps", "-axo", "pid=,command="], decision = "allow")
+prefix_rule(pattern = ["ps", "-ax", "-o", "pid=,ppid=,stat=,command="], decision = "allow")
+prefix_rule(pattern = ["rg", "[j]upyter-lab.*8889"], decision = "allow")
+prefix_rule(pattern = ["launchctl", "list"], decision = "allow")
+prefix_rule(pattern = ["launchctl", "submit"], decision = "allow")
+prefix_rule(pattern = ["launchctl", "remove"], decision = "allow")
+prefix_rule(pattern = ["tail", "-120", "/tmp/jupyterlab-scbatch-worktree.log"], decision = "allow")
+prefix_rule(pattern = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}\\n", "http://127.0.0.1:8888/api/status"], decision = "allow")
+prefix_rule(pattern = ["curl", "--retry", "5", "--retry-connrefused", "--retry-delay", "1", "-s", "-o", "/dev/null", "-w", "%{http_code}\\n", "http://127.0.0.1:8889/api/status"], decision = "allow")

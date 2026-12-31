@@ -73,8 +73,30 @@ class OTPlanSampler:
 
         Returns
         -------
-        p : numpy array, shape (bs, bs)
+        p : numpy array, shape (bs, bs); bs = batch size
             represents the OT plan between minibatches
+        """
+        """Compute the optimal transport plan between two minibatches.
+
+        M[r, c] is the squared Euclidean distance between x0[r] and x1[c].
+        The returned matrix p has shape (len(x0), len(x1)), and p[r, c] is
+        the mass assigned to that pair. sample_map normalizes p to sum to 1
+        before using its entries as probabilities for drawing pairs.
+
+        - exact (pot.emd): Minimizes sum(p * M) with fixed uniform row and
+        column sums. For equal-sized batches with a one-to-one solution,
+        this is the average squared distance across the matched pairs.
+        Only the matched pairs have nonzero mass in that solution.
+
+        - sinkhorn (pot.sinkhorn): Minimizes the transport cost with entropy
+        regularization, keeping the same uniform row and column sums.
+        The entropy term encourages mass to spread across more pairs,
+        while the transport cost favors lower-cost pairs.
+
+        - unbalanced (pot.unbalanced.sinkhorn_knopp_unbalanced): Uses
+        entropic regularization and penalizes deviations from the uniform
+        row and column sums. This allows samples to send or receive
+        different amounts of mass, and total mass can differ from 1.
         """
         a, b = pot.unif(x0.shape[0]), pot.unif(x1.shape[0])
         if x0.dim() > 2:
@@ -140,8 +162,8 @@ class OTPlanSampler:
         x1[j] : Tensor, shape (bs, *dim)
             represents the source minibatch drawn from $\pi$
         """
-        pi = self.get_map(x0, x1)
-        i, j = self.sample_map(pi, x0.shape[0], replace=replace)
+        pi = self.get_map(x0, x1)# compute the OT plan between x0 and x1 (matrix of size (bs, bs) where bs is the batch size, each entry represents the mass assigned to that pair)
+        i, j = self.sample_map(pi, x0.shape[0], replace=replace)# index mapping of x0 and x1 pairs according to the OT plan (extracted from the OT plan)
         return x0[i], x1[j]
 
     def sample_plan_with_scipy(self, x0, x1):
