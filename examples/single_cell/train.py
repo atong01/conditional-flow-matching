@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, overload
 
 import torch
 from torch import Tensor
@@ -20,7 +20,23 @@ def load_checkpoint(
     device: torch.device,
     score_model: Module | None = None,
 ) -> tuple[Module, Module | None, Optimizer, int]:
-    """Restore flow, optional score, and optimizer state from a checkpoint."""
+    """Load saved model and optimizer states into the supplied objects.
+
+    Checkpoints may store modules or state dictionaries. They must contain
+    ``model`` and ``optimizer`` entries, plus ``score_model`` when a score
+    model is supplied.
+
+    Args:
+        checkpoint_path: File containing the saved training state.
+        model: Flow model whose state is restored.
+        optimizer: Optimizer whose state is restored.
+        device: Device used to map checkpoint tensors while loading.
+        score_model: Optional score model whose state is restored.
+
+    Returns:
+        The supplied flow model, optional score model, and optimizer, followed
+        by the saved step number. Missing step metadata is reported as -1.
+    """
     # Checkpoints in this example store model objects, matching the original notebook.
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
     saved_model = checkpoint["model"]
@@ -49,7 +65,7 @@ def train_iter_ot(
     x1: Sequence[Tensor],
     **kwargs: Any,
 ) -> None:
-    """Perform one OT-CFM update with flow matching endpoint batches.
+    """Perform one OT-CFM optimizer update from adjacent endpoint batches.
 
     Args:
         x0: Source endpoint batches, one for each matched interval.
@@ -59,6 +75,9 @@ def train_iter_ot(
             model; the matcher applies a conditional flow-matching rule to each
             paired ``x0``/``x1`` batch. The batch helper maps local times to
             global ``[0, 1]`` and scales target velocities to that time unit.
+
+    Returns:
+        None. Updates model parameters through the supplied optimizer.
     """
     model: Module = kwargs["model"]
     optimizer: Optimizer = kwargs["optimizer"]
@@ -76,7 +95,22 @@ def train_iter_sf2m(
     x1: Sequence[Tensor],
     **kwargs: Any,
 ) -> None:
-    """Perform one SF2M flow and score optimization step."""
+    """Update flow and score models using one SF2M training batch.
+
+    The loss combines conditional flow matching with score matching. The
+    supplied optimizer updates both models, so it must include their
+    parameters.
+
+    Args:
+        x0: Source endpoint batches, one for each matched interval.
+        x1: Target endpoint batches aligned with ``x0``.
+        **kwargs: Must provide ``model``, ``score_model``, ``optimizer``, and
+            ``matcher``. The matcher supplies flow targets, noise, and the
+            time-dependent score-loss scale.
+
+    Returns:
+        None. Updates model parameters through the supplied optimizer.
+    """
     model: Module = kwargs["model"]
     score_model: Module = kwargs["score_model"]
     optimizer: Optimizer = kwargs["optimizer"]
@@ -102,7 +136,18 @@ def _save_checkpoint(
     optimizer: Optimizer,
     step: int,
 ) -> None:
-    """Save method models and optimizer using the original single-cell schema."""
+    """Save model and optimizer objects in the example checkpoint format.
+
+    Args:
+        checkpoint_path: Destination file for the checkpoint.
+        model: Flow model to save.
+        score_model: Optional score model to save with the flow model.
+        optimizer: Optimizer whose state is saved.
+        step: Index of the most recently completed optimization step.
+
+    Returns:
+        None. Writes the checkpoint to ``checkpoint_path``.
+    """
     checkpoint = {"model": model, "optimizer": optimizer, "step": step}
     if score_model is not None:
         checkpoint["score_model"] = score_model
@@ -110,7 +155,18 @@ def _save_checkpoint(
 
 
 def _report_validation_metrics(metrics: dict[str, float], context: str) -> float:
-    """Print per-interval and aggregate validation metrics and return the aggregate."""
+    """Print validation metrics and return the aggregate score.
+
+    Args:
+        metrics: Named validation scores, including the required ``aggregate``.
+        context: Text identifying the checkpoint or epoch being reported.
+
+    Returns:
+        The aggregate validation score.
+
+    Raises:
+        ValueError: If ``metrics`` does not contain ``aggregate``.
+    """
     if "aggregate" not in metrics:
         raise ValueError("validation_fn must return an 'aggregate' metric")
     aggregate = metrics["aggregate"]
@@ -119,31 +175,93 @@ def _report_validation_metrics(metrics: dict[str, float], context: str) -> float
     return aggregate
 
 
+@overload
 def split_populations(
     populations: Sequence[Tensor],
     validation_fraction: float = 0.2,
     seed: int = 0,
-) -> tuple[list[Tensor], list[Tensor]]:
-    """Split each timepoint independently into training and held-out cells."""
+    labels: None = None,
+) -> tuple[list[Tensor], list[Tensor]]: ...
+
+
+@overload
+def split_populations(
+    populations: Sequence[Tensor],
+    validation_fraction: float = 0.2,
+    seed: int = 0,
+    labels: Sequence[Any] = ...,
+) -> tuple[list[Tensor], list[Tensor], list[Any], list[Any]]: ...
+
+
+def split_populations(
+    populations: Sequence[Tensor],
+    validation_fraction: float = 0.2,
+    seed: int = 0,
+    labels: Sequence[Any] | None = None,
+) -> tuple[list[Tensor], list[Tensor]] | tuple[list[Tensor], list[Tensor], list[Any], list[Any]]:
+    """Split each population into training and held-out observations.
+
+    Populations must be two-dimensional tensors with at least two observations
+    and one or more features. The split is generated independently for each
+    population, with at least one observation assigned to each result. If
+    aligned label populations are supplied, the same row indices are applied
+    to each label population. Label values that provide ``iloc`` (such as
+    pandas Series) retain their original type and index.
+
+    Args:
+        populations: Ordered population tensors, one for each timepoint.
+        validation_fraction: Fraction of each population held out for validation.
+        seed: Seed used to generate reproducible, independent permutations.
+        labels: Optional label populations aligned row by row with
+            ``populations``. Each label population must have the same number of
+            rows as its corresponding tensor.
+
+    Returns:
+        Without labels, returns training and validation population lists. With
+        labels, appends training and validation label lists in the same order.
+
+    Raises:
+        ValueError: If the fraction is outside (0, 1), fewer than two
+            populations are provided, or a population has invalid dimensions or
+            fewer than two observations.
+    """
     if not 0.0 < validation_fraction < 1.0:
         raise ValueError("validation_fraction must be between zero and one")
     if len(populations) < 2:
         raise ValueError("at least two timepoint populations are required")
     generator = torch.Generator(device="cpu").manual_seed(seed)
+    if labels is not None and len(labels) != len(populations):
+        raise ValueError("labels must contain one population for each tensor")
     training: list[Tensor] = []
     validation: list[Tensor] = []
+    label_training: list[Any] = []
+    label_validation: list[Any] = []
     for index, population in enumerate(populations):
-        if population.ndim != 2 or population.shape[1] != 2:
-            raise ValueError(f"population {index} must have shape [n_cells, 2]")
+        if population.ndim != 2 or population.shape[1] < 1:
+            raise ValueError(f"population {index} must have shape [n_cells, n_features]")
         if population.shape[0] < 2:
             raise ValueError(f"population {index} needs at least two cells")
+        label_population = labels[index] if labels is not None else None
+        if label_population is not None and len(label_population) != population.shape[0]:
+            raise ValueError(f"label population {index} must match its tensor row count")
         order = torch.randperm(population.shape[0], generator=generator)
         n_validation = min(
             population.shape[0] - 1, max(1, round(population.shape[0] * validation_fraction))
         )
         validation.append(population.index_select(0, order[:n_validation].to(population.device)))
-        training.append(population.index_select(0, order[n_validation:].to(population.device)))
-    return training, validation
+        training_indices = order[n_validation:]
+        validation_indices = order[:n_validation]
+        training.append(population.index_select(0, training_indices.to(population.device)))
+        if label_population is not None:
+            if hasattr(label_population, "iloc"):
+                label_training.append(label_population.iloc[training_indices.tolist()])
+                label_validation.append(label_population.iloc[validation_indices.tolist()])
+            else:
+                label_training.append([label_population[i] for i in training_indices.tolist()])
+                label_validation.append([label_population[i] for i in validation_indices.tolist()])
+    if labels is None:
+        return training, validation
+    return training, validation, label_training, label_validation
 
 
 def sample_adjacent_timepoint_endpoints(
@@ -151,7 +269,26 @@ def sample_adjacent_timepoint_endpoints(
     batch_size: int,
     device: torch.device,
 ) -> tuple[list[Tensor], list[Tensor]]:
-    """Independently sample tensor endpoints from each consecutive pair."""
+    """Sample aligned endpoint batches from consecutive populations.
+
+    Source and target indices are sampled independently with replacement.
+    Populations must contain two dimensional coordinate tensors with two
+    features each.
+
+    Args:
+        populations: Ordered population tensors, one for each timepoint.
+        batch_size: Number of cells sampled from each population pair.
+        device: Destination device for the sampled endpoint tensors.
+
+    Returns:
+        Two lists of equal length, containing source and target batches for
+        each consecutive timepoint pair.
+
+    Raises:
+        TypeError: If a population is not a torch tensor.
+        ValueError: If the batch size is invalid, fewer than two populations
+            are supplied, or a population is empty or has an invalid shape.
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     if len(populations) < 2:
@@ -185,6 +322,20 @@ def make_adjacent_timepoint_flow_batch(
     Each adjacent endpoint pair uses a local matcher time in ``[0, 1]``. The
     returned times map all pairs onto global ``[0, 1]``, and target velocities
     are scaled to represent derivatives with respect to that normalized time.
+
+    Args:
+        matcher: Conditional flow matcher used to sample each endpoint pair.
+        x0_batches: Source batches, one for each adjacent timepoint interval.
+        x1_batches: Matching target batches in the same interval order.
+        return_noise: Whether to include matcher noise in the returned tuple.
+
+    Returns:
+        Concatenated global times, states, and velocities. When ``return_noise``
+        is true, appends the concatenated matcher noise as a fourth tensor.
+
+    Raises:
+        ValueError: If batch lists have different lengths, are empty, or
+            contain endpoint tensors that are not matching ``[batch, 2]``.
     """
     if len(x0_batches) == 0 or len(x0_batches) != len(x1_batches):
         raise ValueError("source and target batches must have equal non-zero length")
@@ -228,17 +379,51 @@ def train_model(
     use_early_stopping: bool = False,
     early_stopping_patience: int = 10,
     min_improvement: float = 0.0,
+    dataset_name: str = "in_vitro",
     **kwargs: Any,
 ) -> tuple[Module, Module | None, Optimizer]:
     """Train from scratch, resume, or load a checkpoint for inference.
 
     ``populations`` must contain one ``[n_cells, 2]`` tensor per timepoint.
-    ``n_epochs`` is the number of additional epochs to train, and each epoch
-    contains ``steps_per_epoch`` optimization updates. The iteration function
-    defines method-specific training. The shared loop samples endpoints from
-    every adjacent population pair and passes them as ``x0`` and ``x1``;
-    ``kwargs`` supplies the method's model, optimizer, matcher, and optional
-    score model.
+    Training samples each adjacent timepoint pair independently and calls the
+    iteration function once per optimization step. Resume mode restores a
+    checkpoint when one exists. Inference mode loads an existing checkpoint
+    without training; if none exists, the function follows the training path.
+    Early stopping requires validation and restores the best checkpoint before
+    returning.
+
+    Args:
+        populations: Ordered two dimensional coordinate tensors by timepoint.
+        device: Device used for models and sampled training batches.
+        n_epochs: Number of epochs to train, or additional epochs when resuming.
+        train_iter_func: Method-specific function called for every training step.
+        checkpoint_path: File used to load or save training state.
+        batch_size: Number of endpoint observations sampled per interval and step.
+        dataset_name: Dataset label included in the checkpoint filename.
+        steps_per_epoch: Number of optimizer updates in each epoch.
+        mode: Whether to train from scratch, resume, or load for inference.
+        validation_fn: Optional function returning named scores, including
+            ``aggregate``, for the current flow model.
+        validation_every: Number of completed epochs between scheduled checks.
+        use_early_stopping: Save and restore the best validation checkpoint, and
+            stop after the configured number of non-improving validations.
+        early_stopping_patience: Number of consecutive non-improving validations
+            allowed before stopping.
+        min_improvement: Required decrease in aggregate score to count as an
+            improvement.
+        **kwargs: Method-specific arguments forwarded to ``train_iter_func``.
+            Must include ``model`` and ``optimizer``; method functions may also
+            require ``matcher`` and ``score_model``.
+
+    Returns:
+        The flow model, optional score model, and optimizer after training or
+        checkpoint loading. With early stopping, these contain the best saved
+        validation state.
+
+    Raises:
+        TypeError: If a population is not a torch tensor.
+        ValueError: If epoch, step, validation, or patience settings are invalid,
+            or if early stopping is enabled without a validation function.
     """
     if n_epochs < 1:
         raise ValueError("n_epochs must be positive")
@@ -263,6 +448,9 @@ def train_model(
     if score_model is not None:
         score_model.to(device)
     destination = Path(checkpoint_path)
+    if not dataset_name or Path(dataset_name).name != dataset_name:
+        raise ValueError("dataset_name must be a non-empty filename component")
+    destination = destination.with_name(f"{destination.stem}_{dataset_name}{destination.suffix}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_exists = destination.exists()
     if mode == "inference" and checkpoint_exists:

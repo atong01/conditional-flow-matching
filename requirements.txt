@@ -10,9 +10,13 @@ scipy
 scikit-learn
 scprep
 scanpy
+leidenalg
+python-igraph
+pynndescent==0.6.0
 seaborn
 torchdyn>=1.0.6   # 1.0.4 is broken on pypi
 pot
 torchdiffeq
 absl-py
 clean-fid
+pyarrow>=14.0.0,<26

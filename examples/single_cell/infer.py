@@ -229,7 +229,7 @@ def evaluate_validation_mmd(
     return values
 
 
-def plot_trajectories(
+def plot_trajectories_adata(
     traj: np.ndarray,
     adata: AnnData,
     legend: bool = True,
@@ -254,3 +254,64 @@ def plot_trajectories(
     # plt.xticks([])
     # plt.yticks([])
     # plt.axis("off")
+
+
+def plot_trajectories(
+    trajectory_2d: np.ndarray,
+    x_2d: np.ndarray,
+    y: np.ndarray,
+    legend: bool = True,
+    figsize=(10, 10),
+) -> None:
+    """Plot model trajectories and observed points in a shared 2D space.
+
+    ``trajectory_2d`` shape: [n_timesteps, n_samples, 2]. It contains the 2D
+    model trajectories / 2D dim after projecting their n-dimensional points into 2D.
+    ``x_2d`` shape: [n_points, 2], the observed points in that same 2D space/ 2D projection (such as umap).
+    ``y`` shape: [n_points], one timepoint label per observed point.
+
+    For a UMAP visualization, fit the reducer on the observed data, then use
+    that same fitted reducer to project the model output. The CFM output can
+    stay in its original n-dimensional space for analysis. UMAP projection is
+    for visualization, and can distort trajectory paths and distances.
+    """
+    n_samples = min(2000, trajectory_2d.shape[1])
+    fig, ax = plt.subplots(1, 1, figsize=figsize)
+
+    # Observed points are colored by their timepoint labels.
+    labels, label_codes = np.unique(y, return_inverse=True)
+    scatter = ax.scatter(
+        x_2d[:, 0],
+        x_2d[:, 1],
+        c=label_codes,
+        s=4,
+        alpha=0.8,
+    )
+    colorbar = fig.colorbar(
+        scatter,
+        ax=ax,
+        ticks=np.arange(len(labels)),
+        label="Timepoint",
+    )
+    colorbar.ax.set_yticklabels(labels)
+
+    # Faint olive points show the projected samples at every trajectory step.
+    ax.scatter(
+        trajectory_2d[:, :n_samples, 0],
+        trajectory_2d[:, :n_samples, 1],
+        s=0.4,
+        alpha=0.1,
+        c="olive",
+    )
+
+    # Red lines highlight up to 15 individual projected trajectories.
+    for i in range(min(15, n_samples)):
+        ax.plot(
+            trajectory_2d[:, i, 0],
+            trajectory_2d[:, i, 1],
+            alpha=0.9,
+            c="red",
+        )
+
+    if legend:
+        ax.legend([r"$p_0$", r"$p_t$", r"$p_1$", r"$X_t \mid X_0$"])
